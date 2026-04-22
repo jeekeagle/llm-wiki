@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.10", "3.11"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package
+        run: |
+          pip install -e ".[dev]"
+
+      - name: Lint with ruff
+        run: |
+          pip install ruff
+          ruff check src/
+
+      - name: Syntax check
+        run: |
+          python -m py_compile src/wiki_tool.py
+          python -m py_compile src/ingest.py
+          python -m py_compile src/prompts.py
+          python -m py_compile src/llm_wiki/__main__.py
+
+      - name: Run tests
+        run: |
+          pip install pytest
+          pytest tests/ -v
+
+  # ── Integration test: full init → ingest → search pipeline ────────────────
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install package
+        run: |
+          pip install -e .
+
+      - name: Init wiki
+        run: |
+          python -m llm_wiki init /tmp/test-wiki --domain "AI Research"
+
+      - name: Verify init structure
+        run: |
+          test -d /tmp/test-wiki/wiki/people/  || exit 1
+          test -d /tmp/test-wiki/wiki/books/    || exit 1
+          test -d /tmp/test-wiki/wiki/concepts/|| exit 1
+          test -f /tmp/test-wiki/wiki/index.md || exit 1
+          test -f /tmp/test-wiki/schema.md     || exit 1
+          echo "init structure OK"
+
+      - name: Ingest test document (mock — no LLM)
+        run: |
+          # Cache check should work without LLM
+          python -m llm_wiki cache-check \
+            --source tests/fixtures/sample-article.md \
+            --wiki /tmp/test-wiki
+
+      - name: Search on empty wiki
+        run: |
+          python -m llm_wiki search "深度学习" --wiki /tmp/test-wiki
+
+      - name: Lint
+        run: |
+          python -m llm_wiki lint --wiki /tmp/test-wiki
+
+      - name: Graph
+        run: |
+          python -m llm_wiki graph --wiki /tmp/test-wiki
+          test -f /tmp/test-wiki/wiki/graph.json
